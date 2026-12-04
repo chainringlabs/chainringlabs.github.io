@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How it's built · Chain Ring Labs</title>
+  <meta name="description" content="How Chain Ring Labs container images are built: a 7-day dependency cooldown, Socket and OSV scans, delayed and verified Chainguard and distroless base images, and signed images with an SBOM and build provenance.">
+  <meta property="og:title" content="How it's built · Chain Ring Labs">
+  <meta property="og:description" content="The pipeline behind every Chain Ring Labs container image, and how to verify one yourself.">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://chainringlabs.com/supply-chain.html">
+  <link rel="canonical" href="https://chainringlabs.com/supply-chain.html">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/fonts/archivo-var.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip" href="#short">Skip to content</a>
+
+  <header class="top">
+    <a class="wordmark" href="/" aria-label="Chain Ring Labs home">
+      <img src="favicon.svg" alt="" width="26" height="26">
+      <span>Chain Ring Labs</span>
+    </a>
+    <nav aria-label="Main">
+      <a href="/#projects">Projects</a>
+      <a href="supply-chain.html" aria-current="page">How it's built</a>
+      <a href="https://github.com/chainringlabs">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <img class="hero-ring" src="assets/chainring.svg" alt="" width="488" height="488">
+      <p class="eyebrow">How it's built · 10 container images</p>
+      <h1>Know what<br>you <em>pull.</em></h1>
+      <p class="lede">Ten Chain Ring Labs projects ship as container images, and all ten come out of the same pipeline. Dependencies get a week to be found out. The base image is verified, then held for three days. The result is signed, so you can check where it came from before you run it.</p>
+      <p class="hero-links">
+        <a class="btn btn-solid" href="#verify">Verify an image</a>
+        <a class="btn" href="#short">How the pipeline works</a>
+      </p>
+    </section>
+
+    <div id="short" class="rule"><span>The short version</span></div>
+
+    <ol class="flow">
+      <li><a href="#updates">
+        <span class="flow-num">01</span>
+        <strong>Updates wait a week</strong>
+        <span>A new release of any dependency sits for seven days before these projects take it.</span>
+      </a></li>
+      <li><a href="#scans">
+        <span class="flow-num">02</span>
+        <strong>Changes are scanned</strong>
+        <span>Every change is checked for known vulnerabilities and for packages that behave like malware.</span>
+      </a></li>
+      <li><a href="#base">
+        <span class="flow-num">03</span>
+        <strong>The base has aged</strong>
+        <span>Minimal Chainguard and distroless base images, signature-checked and held three days.</span>
+      </a></li>
+      <li><a href="#build">
+        <span class="flow-num">04</span>
+        <strong>One workflow builds</strong>
+        <span>A single shared workflow builds every image. A pull request never touches publish credentials.</span>
+      </a></li>
+      <li><a href="#sign">
+        <span class="flow-num">05</span>
+        <strong>Images are signed</strong>
+        <span>Each image carries a signature, a list of everything inside it and a record of its build.</span>
+      </a></li>
+      <li><a href="#watch">
+        <span class="flow-num">06</span>
+        <strong>The watch continues</strong>
+        <span>A full scan runs every week, because advisories arrive after code has merged.</span>
+      </a></li>
+    </ol>
+
+    <dl class="facts">
+      <div><dt>before a new dependency release is taken</dt><dd>7 days</dd></div>
+      <div><dt>a verified base image is held back</dt><dd>3 days</dd></div>
+      <div><dt>shared workflow builds and signs all ten images</dt><dd>1</dd></div>
+      <div><dt>signing keys stored anywhere</dt><dd>0</dd></div>
+    </dl>
+
+    <div class="rule"><span>The details</span></div>
+
+    <article class="stage" id="updates">
+      <div class="stage-text">
+        <p class="num">Stage 01 <span>Renovate</span></p>
+        <h2>Updates wait a week</h2>
+        <p class="blurb">When a library one of these projects depends on publishes a new version, nothing here picks it up for seven days. A hijacked or broken release is usually noticed and pulled within days, so by the time an update reaches these images, other people have already run it.</p>
+        <p class="label">The detail</p>
+        <ul class="points">
+          <li>One shared Renovate preset sets <code>minimumReleaseAge</code> to 7 days for every repository, and passes the same age to npm and Cargo so that transitive dependencies wait too.</li>
+          <li>Renovate cannot pass the cooldown to uv, so the Python projects set <code>exclude-newer</code> in <code>pyproject.toml</code> and uv enforces it.</li>
+          <li>Minor, patch and digest updates merge themselves once they are old enough and CI is green. A major version always waits for a person.</li>
+          <li>A security fix opens its pull request at once, where it can be merged by hand. Left alone, it merges when the fix is seven days old.</li>
+          <li>GitHub Actions and Docker images are pinned by digest. What ran yesterday is what runs today, until a pull request changes it.</li>
+        </ul>
+        <a class="more" href="https://github.com/chainringlabs/renovate-config">The shared preset <span aria-hidden="true">→</span></a>
+      </div>
+      <div class="stage-proof">
+        <figure class="code">
+          <figcaption>renovate-config · default.json</figcaption>
+<pre><code>  <b>"minimumReleaseAge"</b>: "7 days",
+  <b>"internalChecksFilter"</b>: "strict",
+  <b>"minimumReleaseAgePackageManagerSync"</b>: true,
+  <b>"automerge"</b>: true,</code></pre>
+        </figure>
+        <figure class="code">
+          <figcaption>renovate-config · default.json · packageRules</figcaption>
+<pre><code>    {
+      <b>"description"</b>: "Major updates always need review.",
+      <b>"matchUpdateTypes"</b>: ["major"],
+      <b>"automerge"</b>: false,
+      <b>"labels"</b>: ["major-update"]
+    },</code></pre>
+        </figure>
+        <figure class="code">
+          <figcaption>wearstream · pyproject.toml</figcaption>
+<pre><code># Supply chain: resolve nothing published to PyPI in the last 7 days, the cooldown the shared
+# Renovate preset applies to uv projects. garminconnect is exempt: when Garmin changes its
+# sign-in, the library fix must reach a release in days (its updates are merged by hand).
+<b>exclude-newer</b> = "7 days"
+<b>exclude-newer-package</b> = { garminconnect = false }</code></pre>
+        </figure>
+      </div>
+    </article>
+
+    <article class="stage" id="scans">
+      <div class="stage-text">
+        <p class="num">Stage 02 <span>Socket · OSV</span></p>
+        <h2>Changes are scanned</h2>
+        <p class="blurb">Every change, including every automated dependency update, is checked before it can merge. One check looks for vulnerabilities that have already been reported. Another looks for packages that behave like malware when nobody has reported them yet.</p>
+        <p class="label">The detail</p>
+        <ul class="points">
+          <li><a href="https://socket.dev">Socket</a> scans the dependency tree on every run that has its API key, and a failed scan fails the run.</li>
+          <li><a href="https://google.github.io/osv-scanner/">OSV-Scanner</a> compares a pull request's lockfiles with the base branch and fails on any vulnerability the pull request introduces.</li>
+          <li>In the scan job npm packages are installed with <code>--ignore-scripts</code>, and their registry signatures are checked with <code>npm audit signatures</code>.</li>
+          <li>actionlint and zizmor lint the workflows themselves for script injection, excess permissions and unpinned actions.</li>
+          <li>The image job <code>needs</code> the scan. On the main branch that scan is the strict one: any known vulnerability in a locked dependency fails it, and no image is published.</li>
+        </ul>
+        <a class="more" href="https://github.com/chainringlabs/ci/blob/main/.github/workflows/supply-chain.yml">The scan workflow <span aria-hidden="true">→</span></a>
+      </div>
+      <div class="stage-proof">
+        <figure class="code">
+          <figcaption>vanillamd · .github/workflows/docker-publish.yml</figcaption>
+<pre><code><b>jobs</b>:
+  <b>supply-chain</b>:
+    <b>name</b>: Supply chain
+    <b>permissions</b>:
+      <b>contents</b>: read
+    <b>uses</b>: chainringlabs/ci/.github/workflows/supply-chain.yml@4dc95715e7b5c5362334341c4365ba774213cfb8 # v2.1.1
+    <b>with</b>:
+      <b>node-version</b>: "26"
+    # By name: `inherit` would hand the called workflow every secret this
+    # repository can see.
+    <b>secrets</b>:
+      <b>SOCKET_SECURITY_API_KEY</b>: ${{ secrets.SOCKET_SECURITY_API_KEY }}
+
+  <b>image</b>:
+    <b>needs</b>: supply-chain
+    <b>permissions</b>:
+      <b>contents</b>: read
+      <b>packages</b>: write
+      <b>id-token</b>: write
+      <b>attestations</b>: write
+      <b>artifact-metadata</b>: write
+    <b>uses</b>: chainringlabs/ci/.github/workflows/docker-publish.yml@4dc95715e7b5c5362334341c4365ba774213cfb8 # v2.1.1</code></pre>
+        </figure>
+        <figure class="code">
+          <figcaption>ci · .github/workflows/supply-chain.yml</figcaption>
+<pre><code>#   pull_request     OSV in DIFF mode: fail only on vulnerabilities the pull
+#                    request introduces. An advisory against a dependency
+#                    already on the base branch does not block unrelated work.
+#   anything else    OSV in ABSOLUTE mode plus the language auditor (cargo
+#                    audit, pip-audit): fail on any known vulnerability. Call
+#                    this on pushes to main and on a weekly schedule, which is
+#                    where advisories against merged dependencies surface.</code></pre>
+        </figure>
+      </div>
+    </article>
+
+    <article class="stage" id="base">
+      <div class="stage-text">
+        <p class="num">Stage 03 <span>Chainguard · distroless</span></p>
+        <h2>The base has aged</h2>
+        <p class="blurb">The app is only the top layer of an image. Underneath is a base image that supplies the language runtime and the system libraries. These images use Chainguard and Google distroless bases, which have no shell and no package manager, so there is much less in them to attack. They also never use today's build: each base has had its publisher's signature checked and has then been held for three days.</p>
+        <p class="label">The detail</p>
+        <ul class="points">
+          <li>A daily job resolves each upstream image's digest and verifies the publisher's signature with cosign. A failed check stops that image.</li>
+          <li>The image is copied, digest unchanged, under a dated tag. The <code>aged</code> tag points at the newest copy that is at least three days old. The clock is the date that job wrote, which no publisher controls.</li>
+          <li>Grype scans the held copy and today's image. If the held copy has a critical or high vulnerability with a fix, and today's image no longer has it, today's image is promoted early.</li>
+          <li>Three days, not seven: the base supplies the runtime and the TLS library, so every day of delay is a day on a known CVE.</li>
+          <li>Dockerfiles pin the <code>aged</code> image by digest. A builder and its runtime always move together.</li>
+          <li>Build stages that are not Chainguard use official Docker Hub images, pinned by digest and under the seven-day cooldown.</li>
+          <li>Every runtime stage runs as an unprivileged user.</li>
+        </ul>
+        <p class="aside">The job that does this lives in a private repository. Its output is public: <a href="#verify">the base images still carry their publisher's signature</a>, and you can check it.</p>
+      </div>
+      <div class="stage-proof">
+        <figure class="code">
+          <figcaption>vanillamd · Dockerfile</figcaption>
+<pre><code># Base images come from chainringlabs/base-images: signature-verified copies of
+# cgr.dev/chainguard/node, held back 3 days (`aged`). Both tags move together
+# from the same daily record, so builder and runtime stay on one Node major.
+<span class="elide">⋮</span>
+<b>FROM</b> ghcr.io/chainringlabs/base/node-dev:aged@sha256:143ae6905f20fbc2bebf2af36a15498944a53f8473d18bee55bd1dc65e79375a AS build
+<span class="elide">⋮</span>
+<b>FROM</b> ghcr.io/chainringlabs/base/node:aged@sha256:0f518d4688fef60228758d34d779aad41f26cc67c96c2f40a729588145d26dca AS runtime</code></pre>
+        </figure>
+        <dl class="spec bases">
+          <div><dt>Chainguard python</dt><dd>WearStream · slacklistener · gmailclassifier · postgenerator</dd></div>
+          <div><dt>Chainguard node</dt><dd>vanillamd</dd></div>
+          <div><dt>Chainguard glibc-dynamic</dt><dd>TurfOps · Showrunner</dd></div>
+          <div><dt>Chainguard static</dt><dd>backvault</dd></div>
+          <div><dt>Distroless nodejs26</dt><dd>domiciledb</dd></div>
+          <div><dt>Distroless cc</dt><dd>jawnscanner</dd></div>
+        </dl>
+      </div>
+    </article>
+
+    <article class="stage" id="build">
+      <div class="stage-text">
+        <p class="num">Stage 04 <span>GitHub Actions</span></p>
+        <h2>One workflow builds</h2>
+        <p class="blurb">All ten images are built, signed and published by one shared workflow. Each project keeps a few lines that call it, and none of them can change how its image is signed or published. A fix to the pipeline reaches every project in one release.</p>
+        <p class="label">The detail</p>
+        <ul class="points">
+          <li>A pull request runs a build-only job whose token can read the repository and nothing else. It pushes nothing and signs nothing.</li>
+          <li>The publish job builds with no cache, so a published image never includes a layer that an earlier run could have written.</li>
+          <li>Every workflow starts from <code>permissions: {}</code>. Each job is granted only what it needs, and secrets are passed by name.</li>
+          <li>Every action is pinned to a full commit SHA, and so is the shared workflow itself.</li>
+          <li>Images are <code>linux/amd64</code>, tagged <code>latest</code> on the main branch, by version on a release tag, and always by commit as <code>sha-&lt;short sha&gt;</code>.</li>
+        </ul>
+        <a class="more" href="https://github.com/chainringlabs/ci">The shared workflows <span aria-hidden="true">→</span></a>
+      </div>
+      <div class="stage-proof">
+        <figure class="code">
+          <figcaption>ci · .github/workflows/docker-publish.yml</figcaption>
+<pre><code>#   build     pull requests. Builds the image and pushes nothing. Its token can
+#             only read the repository, so a pull request's Dockerfile never
+#             builds beside a token that can publish or sign.
+#   publish   every other event. Builds without the Actions build cache,
+#             pushes, signs and attests.
+#
+# `publish` is the only place images are signed. It runs no caller-supplied
+# script, so a calling repository cannot change how its image is signed; the
+# signature names this workflow as the signer and the caller as the source.</code></pre>
+        </figure>
+        <figure class="code">
+          <figcaption>ci · docker-publish.yml · publish job</figcaption>
+<pre><code>          # No build cache on purpose. Any job that runs on the default
+          # branch can write to the Actions cache, so a cached layer is not
+          # something a signed image should be built from. The pull-request
+          # job above still uses the cache: nothing it builds is published.</code></pre>
+        </figure>
+      </div>
+    </article>
+
+    <article class="stage" id="sign">
+      <div class="stage-text">
+        <p class="num">Stage 05 <span>cosign · SBOM</span></p>
+        <h2>Images are signed</h2>
+        <p class="blurb">Each published image carries three things you can check. A signature says which repository it was built from. A software bill of materials lists every package inside it. A provenance record says which workflow built it, and from which commit.</p>
+        <p class="label">The detail</p>
+        <ul class="points">
+          <li>Signing is keyless, so there is no private key to steal. Cosign gets a short-lived certificate tied to the identity of the workflow run, and the signature is recorded in Sigstore's public transparency log.</li>
+          <li>The certificate carries two facts: the signer, which is the shared workflow, and the source, which is the repository that called it. Every image shares the signer, so a real check names both.</li>
+          <li>The SBOM is generated from the pushed image, by digest, in SPDX format, and attached as an attestation.</li>
+          <li>Build provenance is attached the same way, as a SLSA provenance statement.</li>
+        </ul>
+      </div>
+      <div class="stage-proof">
+        <figure class="code">
+          <figcaption>ci · docker-publish.yml · publish job</figcaption>
+<pre><code>      - <b>name</b>: Sign image with cosign (keyless)
+        <b>env</b>:
+          <b>DIGEST</b>: ${{ steps.build.outputs.digest }}
+        <b>run</b>: cosign sign --yes "${IMAGE}@${DIGEST}"
+
+      - <b>name</b>: Generate SBOM (SPDX)
+        <b>uses</b>: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        <b>with</b>:
+          <b>image</b>: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+          <b>format</b>: spdx-json
+          <b>output-file</b>: sbom.spdx.json
+          <b>upload-artifact</b>: false
+          <b>upload-release-assets</b>: false</code></pre>
+        </figure>
+        <figure class="code">
+          <figcaption>ci · docker-publish.yml · publish job</figcaption>
+<pre><code>      - <b>name</b>: Attest build provenance
+        <b>if</b>: ${{ !github.event.repository.private }}
+        <b>uses</b>: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        <b>with</b>:
+          <b>subject-name</b>: ${{ env.IMAGE }}
+          <b>subject-digest</b>: ${{ steps.build.outputs.digest }}
+          <b>push-to-registry</b>: true</code></pre>
+        </figure>
+      </div>
+    </article>
+
+    <article class="stage" id="watch">
+      <div class="stage-text">
+        <p class="num">Stage 06 <span>Weekly</span></p>
+        <h2>The watch continues</h2>
+        <p class="blurb">A dependency that was clean on the day it merged can have a vulnerability reported against it a month later. So the scanning does not stop at merge: the main branch of every project is scanned in full each week, whether or not anything changed.</p>
+        <p class="label">The detail</p>
+        <ul class="points">
+          <li>Every Monday the scan runs against the main branch in its strict mode: OSV fails on any known vulnerability, and <code>pip-audit</code> or <code>cargo audit</code> reads the same lockfile a second time.</li>
+          <li>Renovate watches the same advisories and raises a labelled security pull request as soon as a fix exists.</li>
+          <li>Ignoring an advisory takes a written reason in the repository. An entry can carry an expiry date, after which the finding counts again.</li>
+          <li>The registry keeps <code>latest</code> and the five most recent tagged versions of each image, so there is something to roll back to.</li>
+          <li>Found a problem? Report it privately from the repository's Security tab, as the <a href="https://github.com/chainringlabs/.github/blob/main/SECURITY.md">security policy</a> describes.</li>
+        </ul>
+      </div>
+      <div class="stage-proof">
+        <figure class="code">
+          <figcaption>vanillamd · .github/workflows/ci.yml</figcaption>
+<pre><code>  # Weekly absolute supply-chain scan of main. PR scans run in diff mode (only
+  # vulnerabilities a PR introduces fail it), so this is what surfaces an
+  # advisory that lands against already-merged dependencies.
+  <b>schedule</b>:
+    - <b>cron</b>: "0 13 * * 1" # Mondays 09:00 America/New_York (13:00 UTC)</code></pre>
+        </figure>
+        <figure class="code">
+          <figcaption>ci · README.md · ignoring an advisory</figcaption>
+<pre><code>[[IgnoredVulns]]
+<b>id</b> = "GHSA-xxxx-xxxx-xxxx"   # any ID or alias: GHSA, PYSEC, CVE
+<b>ignoreUntil</b> = 2026-12-31     # optional; after this date the finding counts again
+<b>reason</b> = "No fixed release yet; the affected code path is not used."</code></pre>
+        </figure>
+      </div>
+    </article>
+
+    <div id="verify" class="rule"><span>Check it yourself</span></div>
+
+    <article class="stage verify">
+      <div class="stage-text">
+        <p class="num">Verify <span>cosign · gh</span></p>
+        <h2>Don't take this page's word</h2>
+        <p class="blurb">None of the above asks for your trust. The signature and the attestations travel with the image, and one command checks them before you run anything. Swap <code>vanillamd</code> for the project you are pulling.</p>
+        <p class="label">What each check proves</p>
+        <ul class="points">
+          <li><strong>Signature.</strong> The image was signed by the shared publish workflow, in a run started by that project's repository.</li>
+          <li><strong>Wrong repo.</strong> The same command naming a different repository fails. That is the half of the check that stops one project's image passing as another's.</li>
+          <li><strong>Provenance.</strong> The GitHub CLI checks the build attestation against the same two facts.</li>
+          <li><strong>Base image.</strong> The delayed base image has the digest Chainguard published, and Chainguard's signature still verifies on it. The digest matches the one pinned in the Dockerfile above.</li>
+        </ul>
+        <p class="aside">Output captured on 4 December 2026 with cosign 3.1.6, without registry credentials. An image published before its repository moved to the shared workflow is signed by that repository's own workflow.</p>
+      </div>
+      <div class="stage-proof" data-terminal>
+        <figure class="term">
+          <figcaption>verify · terminal</figcaption>
+          <div class="term-view" id="verify-signature">
+<pre><code><span class="prompt">$</span> cosign verify ghcr.io/chainringlabs/vanillamd:latest \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --certificate-identity-regexp '^https://github\.com/chainringlabs/ci/\.github/workflows/docker-publish\.yml@' \
+    --certificate-github-workflow-repository chainringlabs/vanillamd | jq '.[].critical'
+
+Verification for ghcr.io/chainringlabs/vanillamd:latest --
+The following checks were performed on each of these signatures:
+  - The cosign claims were validated
+  - Existence of the claims in the transparency log was verified offline
+  - The code-signing certificate was verified using trusted certificate authority certificates
+{
+  <b>"identity"</b>: {
+    <b>"docker-reference"</b>: "ghcr.io/chainringlabs/vanillamd:latest"
+  },
+  <b>"image"</b>: {
+    <b>"docker-manifest-digest"</b>: "sha256:90b59edc003a4c9776265e9f3a251130d9f18c338bacc7139325848a11e7d210"
+  },
+  <b>"type"</b>: "https://sigstore.dev/cosign/sign/v1"
+}</code></pre>
+          </div>
+          <div class="term-view" id="verify-wrong" hidden>
+<pre><code><span class="prompt">$</span> cosign verify ghcr.io/chainringlabs/vanillamd:latest \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --certificate-identity-regexp '^https://github\.com/chainringlabs/ci/\.github/workflows/docker-publish\.yml@' \
+    --certificate-github-workflow-repository chainringlabs/showrunner 2>&amp;1 | head -1
+Error: no matching attestations: failed to verify certificate identity: no matching CertificateIdentity found, last error: expected GithubWorkflowRepository to be "chainringlabs/showrunner", got "chainringlabs/vanillamd"</code></pre>
+          </div>
+          <div class="term-view" id="verify-provenance" hidden>
+<pre><code><span class="prompt">$</span> gh attestation verify oci://ghcr.io/chainringlabs/vanillamd:latest \
+    --repo chainringlabs/vanillamd \
+    --signer-workflow chainringlabs/ci/.github/workflows/docker-publish.yml
+Loaded digest sha256:90b59edc003a4c9776265e9f3a251130d9f18c338bacc7139325848a11e7d210 for oci://ghcr.io/chainringlabs/vanillamd:latest
+Loaded 1 attestation from GitHub API
+
+The following policy criteria will be enforced:
+- Predicate type must match:................ https://slsa.dev/provenance/v1
+- Source Repository Owner URI must match:... https://github.com/chainringlabs
+- Source Repository URI must match:......... https://github.com/chainringlabs/vanillamd
+- Subject Alternative Name must match regex: ^https://github\.com/chainringlabs/ci/\.github/workflows/docker-publish\.yml(@(refs/.*|[0-9a-fA-F]+))?$
+- OIDC Issuer must match:................... https://token.actions.githubusercontent.com
+
+<b>✓ Verification succeeded!</b>
+
+The following 1 attestation matched the policy criteria
+
+- Attestation #1
+  - <b>Build repo:</b>..... chainringlabs/vanillamd
+  - <b>Build workflow:</b>. .github/workflows/docker-publish.yml@refs/heads/main
+  - <b>Signer repo:</b>.... chainringlabs/ci
+  - <b>Signer workflow:</b> .github/workflows/docker-publish.yml@4dc95715e7b5c5362334341c4365ba774213cfb8</code></pre>
+          </div>
+          <div class="term-view" id="verify-base" hidden>
+<pre><code><span class="prompt">$</span> cosign verify ghcr.io/chainringlabs/base/node:aged \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --certificate-identity https://github.com/chainguard-images/images/.github/workflows/release.yaml@refs/heads/main | jq '.[].critical'
+
+Verification for ghcr.io/chainringlabs/base/node:aged --
+The following checks were performed on each of these signatures:
+  - The cosign claims were validated
+  - Existence of the claims in the transparency log was verified offline
+  - The code-signing certificate was verified using trusted certificate authority certificates
+{
+  <b>"identity"</b>: {
+    <b>"docker-reference"</b>: "cgr.dev/chainguard/node"
+  },
+  <b>"image"</b>: {
+    <b>"docker-manifest-digest"</b>: "sha256:0f518d4688fef60228758d34d779aad41f26cc67c96c2f40a729588145d26dca"
+  },
+  <b>"type"</b>: "cosign container image signature"
+}</code></pre>
+          </div>
+        </figure>
+        <div class="thumbs">
+          <button type="button" aria-pressed="true" aria-controls="verify-signature">Signature</button>
+          <button type="button" aria-pressed="false" aria-controls="verify-wrong">Wrong repo</button>
+          <button type="button" aria-pressed="false" aria-controls="verify-provenance">Provenance</button>
+          <button type="button" aria-pressed="false" aria-controls="verify-base">Base image</button>
+        </div>
+      </div>
+    </article>
+
+    <div id="limits" class="rule"><span>What this does not do</span></div>
+
+    <section class="limits">
+      <p class="blurb">A pipeline like this narrows the ways bad code can reach you. It does not close them, and it is worth knowing where the edges are.</p>
+      <ul class="points">
+        <li><strong>A delay only catches what gets noticed.</strong> Seven days and three days stop a loud incident. A quiet backdoor that nobody finds for a month outlasts both.</li>
+        <li><strong>Scanners find what is known.</strong> OSV and the auditors report published advisories, and Socket flags suspicious behaviour. Nobody here has read the source of every dependency.</li>
+        <li><strong>The finished image is not scanned.</strong> Dependencies are scanned from their lockfiles and the base image by the daily job. No scanner runs over the final image after it is built.</li>
+        <li><strong>A signature proves origin, not quality.</strong> It tells you which repository and workflow produced an image. It says nothing about bugs in the app.</li>
+        <li><strong>One part cannot be read.</strong> The base-image job is in a private repository. You can verify what it produces, but not inspect how it runs.</li>
+        <li><strong>Images are <code>linux/amd64</code> only.</strong> On other architectures they run under emulation or not at all.</li>
+        <li><strong>This covers the container images.</strong> The command-line tools go through the same dependency scans, but they and the Mac apps are not signed by this pipeline.</li>
+        <li><strong>These are spare-time projects.</strong> The automation runs every day. A person may take a few days to answer.</li>
+      </ul>
+    </section>
+
+    <section class="assure">
+      <div>
+        <p class="eyebrow">Read the source</p>
+        <h2>Read the workflows yourself.</h2>
+      </div>
+      <p class="hero-links">
+        <a class="btn" href="https://github.com/chainringlabs/ci">chainringlabs/ci</a>
+        <a class="btn" href="https://github.com/chainringlabs/renovate-config">chainringlabs/renovate-config</a>
+        <a class="btn" href="/#projects">Browse the projects</a>
+      </p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>© 2026 Chain Ring Labs</p>
+    <p><a href="https://github.com/chainringlabs">GitHub</a> · <a href="supply-chain.html">How it's built</a> · <a href="https://github.com/chainringlabs/chainringlabs.github.io">Source for this site</a></p>
+  </footer>
+
+  <script src="script.js" defer></script>
+</body>
+</html>
