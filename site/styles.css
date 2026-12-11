@@ -691,7 +691,18 @@ main,
   filter: drop-shadow(5px 6px 0 rgb(23 21 15 / 85%));
 }
 
+/* A screenshot inside a regular card, between the blurb and the meta line. */
+.card:not(.wide) > img {
+  margin-bottom: 20px;
+  filter: drop-shadow(4px 5px 0 rgb(23 21 15 / 85%));
+}
+
+/* Closes the grid as a full-width strip. With ten cards and one wide card the
+   last row is full, so the tile takes a row of its own. */
 .card.all {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  align-items: center;
   justify-content: space-between;
   gap: 24px;
   background: var(--ink);
@@ -994,7 +1005,9 @@ main,
   }
 
   .card.all {
-    grid-column: span 2;
+    grid-column: auto;
+    flex-direction: column;
+    align-items: stretch;
   }
 
   .stage {
